@@ -1,0 +1,821 @@
+--- a/Assets/Diagnoz/Resources/CarDiagnosis/DefaultCatalog.json
++++ b/Assets/Diagnoz/Resources/CarDiagnosis/DefaultCatalog.json
+@@ -24,6 +24,14 @@
+           "nodeId": "engine",
+           "label": "- масса"
+         }
++      ],
++      "parts": [
++        "Battery",
++        "Battery_TerminalPlus",
++        "Battery_TerminalMinus"
++      ],
++      "highlightParts": [
++        "Battery_Tray"
+       ]
+     },
+     {
+@@ -35,22 +43,38 @@
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
++      ],
++      "parts": [
++        "Alternator"
++      ],
++      "highlightParts": [
++        "Belt"
+       ]
+     },
+     {
+       "id": "engine",
+       "name": "Двигатель",
+-      "hint": "Здесь крепится провод массы от аккумулятора.",
++      "hint": "Провод массы от аккумулятора крепится к блоку двигателя.",
+       "links": [
+         {
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
+-      ]
++      ],
++      "parts": [
++        "Engine_Block"
++      ],
++      "highlightParts": []
+     },
+     {
+       "id": "brakes",
+-      "name": "Тормозной узел"
++      "name": "Тормозной узел",
++      "parts": [
++        "Brake_Booster",
++        "Master_Cylinder",
++        "Brake_Fluid_Reservoir"
++      ],
++      "highlightParts": []
+     }
+   ],
+   "checks": [
+@@ -162,7 +186,8 @@
+           "headline": "Налёт на клеммах",
+           "text": "Белый налёт на клеммах, минусовая клемма проворачивается рукой.",
+           "fixedHeadline": "Клеммы в порядке",
+-          "fixedText": "Клеммы чистые и затянуты, налёта нет."
++          "fixedText": "Клеммы чистые и затянуты, налёта нет.",
++          "part": "Battery_TerminalMinus"
+         }
+       ]
+     },
+@@ -204,17 +229,19 @@
+           "checkId": "inspect_contacts",
+           "nodeId": "engine",
+           "headline": "Окисленная масса",
+-          "text": "Провод массы на двигателе окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
++          "text": "Провод массы в месте крепления к блоку двигателя окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
+           "fixedHeadline": "Масса в порядке",
+-          "fixedText": "Провод массы зачищен и затянут, окислов нет."
++          "fixedText": "Провод массы на блоке двигателя зачищен и затянут, окислов нет.",
++          "part": "Engine_Block"
+         },
+         {
+           "checkId": "multimeter",
+           "nodeId": "engine",
+           "headline": "Показания скачут",
+-          "text": "При прокрутке стартера показания на корпусе двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
++          "text": "При прокрутке стартера показания на блоке двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
+           "fixedHeadline": "Стабильно",
+-          "fixedText": "Показания на корпусе двигателя стабильны."
++          "fixedText": "Показания на блоке двигателя стабильны.",
++          "part": "Engine_Block"
+         }
+       ]
+     }
+@@ -283,6 +310,13 @@
+       15,
+       25,
+       35
++    ],
++    "wheelNode": "Wheel_FL",
++    "tireNode": "Tire_FL",
++    "winterTireNode": "Tire_FL_Winter",
++    "removableNodes": [
++      "Tire_FL",
++      "Wheel_Rim_FL"
+     ]
+   },
+   "tutorial": {
+@@ -301,7 +335,7 @@
+       {
+         "trigger": "open_diagnostics",
+         "title": "Откройте диагностику",
+-        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши."
++        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши: капот откроется."
+       },
+       {
+         "trigger": "select_node",
+--- a/Assets/Diagnoz/Scripts/Core/CatalogData.cs
++++ b/Assets/Diagnoz/Scripts/Core/CatalogData.cs
+@@ -64,6 +64,11 @@
+         public int removeCost, dismountCost, mountCost, spinCost, weightCost, installCost, controlCost;
+         public int imbalanceGrams;      // что покажет первый прогон
+         public int[] weightOptions;     // грузы на выбор; верный = imbalanceGrams
++        // Mark II, необязательно: детали модели для обслуживаемого колеса.
++        public string wheelNode;        // «Wheel_FL» — pivot колеса, точка на машине
++        public string tireNode;         // «Tire_FL» — летняя шина
++        public string winterTireNode;   // «Tire_FL_Winter» — зимняя (если её нет в модели, Editor-скрипт делает копию)
++        public string[] removableNodes; // что снимается вместе с колесом: шина и диск
+     }
+ 
+     [Serializable]
+@@ -86,6 +91,10 @@
+         public string name;
+         public string hint;             // RC3: необязательная подсказка при выборе узла
+         public NodeLinkDef[] links;     // RC3: связанные узлы, подсвечиваются при выборе (ошибочные ссылки игнорируются)
++        // Mark II: детали модели (имена узлов из assembly_nodes.md). parts — подсветка и коллайдер для щелчка,
++        // highlightParts — только подсветка. Пусто = узел не привязан к деталям (старая машина и каталоги RC1/RC2).
++        public string[] parts;
++        public string[] highlightParts;
+     }
+ 
+     [Serializable]
+@@ -122,6 +131,7 @@
+         public string text;
+         public string fixedHeadline;  // после верного ремонта (если пусто — берётся baseline)
+         public string fixedText;
++        public string part;           // Mark II, необязательно: деталь узла, которую рамка показывает в осмотре после этой проверки
+     }
+ 
+     [Serializable]
+--- a/Assets/Diagnoz/Scripts/Core/CatalogValidator.cs
++++ b/Assets/Diagnoz/Scripts/Core/CatalogValidator.cs
+@@ -122,6 +122,7 @@
+                 else if (o.timeBudget >= 1 && o.timeBudget < need)
+                     e.Add(p + ".timeBudget = " + o.timeBudget + " меньше минимального пути " + need + " мин.");
+             }
++            e.AddRange(CarPartMap.FormatErrors(c));   // Mark II: запись имён деталей (наличие в модели проверяется отдельно)
+             return e;
+         }
+ 
+--- a/Assets/Diagnoz/Scripts/Runtime/BatteryOrderSession.cs
++++ b/Assets/Diagnoz/Scripts/Runtime/BatteryOrderSession.cs
+@@ -35,8 +35,13 @@
+         {
+             sceneNodes.Clear();
+             foreach (DiagnosticNode n in FindObjectsByType<DiagnosticNode>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+-                if (!sceneNodes.ContainsKey(n.Id)) sceneNodes.Add(n.Id, n);
+-                else Debug.LogError("Car Diagnosis: в сцене два узла с id «" + n.Id + "».", n);
++            {
++                if (!sceneNodes.TryGetValue(n.Id, out DiagnosticNode had)) { sceneNodes.Add(n.Id, n); continue; }
++                bool on = n.gameObject.activeInHierarchy, hadOn = had.gameObject.activeInHierarchy;
++                // Mark II: старая машина остаётся в сцене выключенной (для отката); используется включённый узел.
++                if (on && !hadOn) sceneNodes[n.Id] = n;
++                else if (on == hadOn) Debug.LogError("Car Diagnosis: в сцене два узла с id «" + n.Id + "».", n);
++            }
+ 
+             PrimaryPath = CatalogPath;
+             string primary = null, readError = null;
+@@ -55,6 +60,11 @@
+             foreach (string e in Load.FallbackErrors) Debug.LogError("Car Diagnosis, резервный каталог: " + e);
+ 
+             if (Load.Catalog == null) { Flow = null; return; }
++            // Mark II: сверка деталей каталога с моделью. Только предупреждения — каталог не отклоняется.
++            CarPartRegistry parts = FindFirstObjectByType<CarPartRegistry>();
++            if (parts != null)
++                foreach (string e in CarPartMap.ModelErrors(Load.Catalog, parts.Has))
++                    Debug.LogWarning("Car Diagnosis, модель " + parts.ModelName + ": " + e, parts);
+             Flow = new OrderFlow(Load.Catalog);
+             Flow.Changed += () => Changed?.Invoke();
+             try { Tutorial = new TutorialModel(Load.Catalog, MissingGlyphs); }
+--- a/Assets/Diagnoz/Scripts/Runtime/BatteryOrderUI.cs
++++ b/Assets/Diagnoz/Scripts/Runtime/BatteryOrderUI.cs
+@@ -56,6 +56,9 @@
+         private Marker hoverMarker, tutorialMarker;
+         private readonly Marker[] linkMarkers = new Marker[2];
+         private WorkshopInteractable focus;
++        private Marker partMarker;                     // Mark II: деталь, о которой последнее наблюдение
++        private string markPart, markNode, markLabel;
++        private OrderState markState;
+         private float lookBase = -1f, processStart, processLength;
+         private Action processDone;
+         private string tutFeedbackText;
+@@ -332,7 +335,7 @@
+             this.focus = focus;
+             if (!started || prompt == null) return;
+             bool can = false;
+-            string text = focus != null && window == Window.None && !inspectMode ? PromptFor(focus.Point, out can) : null;
++            string text = focus != null && window == Window.None && !inspectMode ? PromptFor(focus, out can) : null;
+             if (text == lastPrompt && can == lastPromptEnabled) return;
+             lastPrompt = text; lastPromptEnabled = can;
+             prompt.SetActive(text != null);
+@@ -342,6 +345,35 @@
+             promptKeyBg.color = can ? Accent : new Color(.28f,.30f,.31f);
+         }
+ 
++        // Mark II: двери и багажник. Капот открывается сам при входе в осмотр.
++        private string PromptFor(WorkshopInteractable item, out bool can)
++        {
++            can = false;
++            if (item == null) return null;
++            if (item.Point != WorkshopPoint.CarOpenable) return PromptFor(item.Point, out can);
++            OrderFlow f = Flow;
++            if (f == null || f.Phase != FlowPhase.Order || f.State.Finished) return null;
++            CarOpenable part = item.GetComponentInParent<CarOpenable>();
++            if (part == null) return null;
++            if (part.LockedInTutorial && Tut != null && Tut.Active) return "Двери и багажник — после обучения";
++            can = true;
++            return (part.IsOpen ? "Закрыть: " : "Открыть: ") + part.Label;
++        }
++
++        public void Interact(WorkshopInteractable item)
++        {
++            if (item == null) return;
++            if (item.Point != WorkshopPoint.CarOpenable) { Interact(item.Point); return; }
++            if (window != Window.None || Time.unscaledTime < nextActionTime || Flow == null) return;
++            nextActionTime = Time.unscaledTime + .25f;
++            string text = PromptFor(item, out bool can);
++            if (text == null) return;
++            if (!can) { PlaySfx(Sfx.Error); Toast(text); return; }
++            CarOpenable part = item.GetComponentInParent<CarOpenable>();
++            PlaySfx(Sfx.Click);
++            part.Toggle();
++        }
++
+         private string PromptFor(WorkshopPoint point, out bool can)
+         {
+             OrderFlow f = Flow; can = false;
+@@ -502,6 +534,23 @@
+             });
+         }
+ 
++        private ObservationDef ObservationDefFor(string checkId, string nodeId)
++        {
++            FaultDef fault = Flow != null ? Flow.CurrentFault : null;
++            if (fault == null || fault.observations == null) return null;
++            foreach (ObservationDef d in fault.observations)
++                if (d != null && d.checkId == checkId && d.nodeId == nodeId) return d;
++            return null;
++        }
++
++        private static bool FocusBounds(WorkshopInteractable item, out Bounds b)
++        {
++            b = default;
++            Collider c = item != null ? item.GetComponent<Collider>() : null;
++            if (c == null || !c.enabled) return false;
++            b = c.bounds; return true;
++        }
++
+         private static string Fallback(string v, string d) => string.IsNullOrEmpty(v) ? d : v;
+ 
+         private bool RunCheck(string checkId)
+@@ -509,6 +558,9 @@
+             window = Window.Observation;   // блокирует авто-показ итога до закрытия окна наблюдения
+             Observation o = Flow.TryCheck(checkId, SelectedId);
+             if (o == null) { window = Window.None; Refresh(); return false; }
++            ObservationDef od = ObservationDefFor(checkId, o.NodeId);
++            markPart = od != null && !string.IsNullOrEmpty(od.part) ? od.part : null;
++            markNode = o.NodeId; markLabel = o.Headline; markState = Flow.State;
+             string body = "Узел: " + o.NodeName + "\n" + o.Text;
+             if (!string.IsNullOrEmpty(o.Check.hint)) body += "\n\n" + o.Check.hint;
+             body += "\n\nПотрачено " + o.Check.cost + " мин. Осталось " + Mathf.Max(0, Flow.State.TimeLeft) + " мин.";
+@@ -869,7 +921,8 @@
+             hoverMarker = new Marker(this, "HoverMarker", 2f);
+             tutorialMarker = new Marker(this, "TutorialMarker", 4f);
+             for (int i = 0; i < linkMarkers.Length; i++) linkMarkers[i] = new Marker(this, "LinkMarker" + i, 2f);
+-            foreach (Marker m in new[] { linkMarkers[1], linkMarkers[0], hoverMarker, tutorialMarker }) m.Root.SetSiblingIndex(0);
++            partMarker = new Marker(this, "PartMarker", 3f);
++            foreach (Marker m in new[] { partMarker, linkMarkers[1], linkMarkers[0], hoverMarker, tutorialMarker }) m.Root.SetSiblingIndex(0);
+ 
+             processBack = Panel("ProcessBack", modalCard, new Vector2(0,1), new Vector2(0,1), new Vector2(30,-206), new Vector2(560,10), new Color(.2f,.22f,.23f));
+             processFill = Panel("ProcessFill", processBack, new Vector2(0,1), new Vector2(0,1), Vector2.zero, new Vector2(0,10), Accent);
+@@ -889,7 +942,7 @@
+             bool live = Flow.Phase == FlowPhase.Order && window == Window.None && !CursorGrab.Held;
+             Bounds b; Rect r;
+             DiagnosticNode hovered = interaction.Hovered;
+-            if (live && !inspectMode && focus != null && director != null && director.PointBounds(focus.Point, out b) && ScreenRect(b, out r))
++            if (live && !inspectMode && focus != null && director != null && FocusBounds(focus, out b) && ScreenRect(b, out r))
+                 hoverMarker.Show(r, new Color(1,1,1,.8f), null);
+             else if (live && inspectMode && hovered != null && hovered != interaction.Selected && NodeBounds(hovered, out b) && ScreenRect(b, out r))
+                 hoverMarker.Show(r, new Color(1,1,1,.8f), "ЛКМ: выбрать «" + hovered.DisplayName + "»");
+@@ -929,6 +982,13 @@
+                     linkMarkers[i].Show(r, new Color(Accent.r, Accent.g, Accent.b, .75f), link.label);
+                 else linkMarkers[i].Hide();
+             }
++
++            // Mark II: рамка на детали из последнего наблюдения выбранного узла (например, минусовая клемма).
++            CarPartRegistry parts = CarPartRegistry.Active;
++            if (partMarker != null && live && inspectMode && parts != null && markPart != null && markState == Flow.State &&
++                SelectedId == markNode && parts.TryBounds(markPart, out b) && ScreenRect(b, out r))
++                partMarker.Show(r, new Color(Accent.r, Accent.g, Accent.b, .9f), "Здесь: " + markLabel);
++            else if (partMarker != null) partMarker.Hide();
+         }
+ 
+         private NodeDef NodeDefById(string id)
+--- a/Assets/Diagnoz/Scripts/Runtime/DiagnosticNode.cs
++++ b/Assets/Diagnoz/Scripts/Runtime/DiagnosticNode.cs
+@@ -18,6 +18,8 @@
+         public string Id => string.IsNullOrEmpty(nodeId) ? kind.ToString().ToLowerInvariant() : nodeId;
+         public void Configure(NodeKind type, string label, Renderer[] renderers, Material highlight)
+         { kind = type; displayName = label; visuals = renderers; selectionMaterial = highlight; }
++        // Mark II: узел каталога, не совпадающий с именем типа (Editor-скрипт задаёт id из orders.json).
++        public void SetId(string id) { nodeId = id; }
+         private void Awake() { Cache(); }
+         private void Cache()
+         {
+--- a/Assets/Diagnoz/Scripts/Runtime/WorkshopDirector.cs
++++ b/Assets/Diagnoz/Scripts/Runtime/WorkshopDirector.cs
+@@ -25,10 +25,12 @@
+         { session = s; ui = u; player = p; orbit = o; interaction = i; blocker = b; }
+ 
+         private WorkshopInteractable[] points = new WorkshopInteractable[0];
++        private VehicleRig rig;   // Mark II: капот/двери; со старой машиной null
+ 
+         private void Start()
+         {
+             points = FindObjectsByType<WorkshopInteractable>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
++            rig = FindFirstObjectByType<VehicleRig>();
+             ApplyMode(Mode.Walk);
+         }
+ 
+@@ -58,7 +60,7 @@
+             if (walking) ui.ReportWalk(player.LookTravel, NearPoint(WorkshopPoint.InspectCar));
+             bool click = (mouse != null && mouse.leftButton.wasPressedThisFrame && pointerFree) ||
+                          (keys != null && keys.eKey.wasPressedThisFrame);
+-            if (walking && Focus != null && click) ui.Interact(Focus.Point);
++            if (walking && Focus != null && click) ui.Interact(Focus);
+         }
+ 
+         // Точка под курсором в пределах досягаемости.
+@@ -112,6 +114,7 @@
+         public void ResetForNewShift()
+         {
+             ApplyMode(Mode.Walk);
++            if (rig != null) rig.CloseAll(true);
+             player.ResetToSpawn();
+         }
+ 
+@@ -120,6 +123,7 @@
+             Current = mode;
+             bool inspect = mode == Mode.Inspect;
+             if (inspect) orbit.ResetView();
++            if (rig != null) rig.SetHoodOpen(inspect);   // Mark II: капот открыт только в осмотре
+             orbit.enabled = inspect;
+             player.CameraAttached = !inspect;
+             if (!inspect) interaction.ClearSelection();
+--- a/Assets/Diagnoz/Scripts/Runtime/WorkshopInteractable.cs
++++ b/Assets/Diagnoz/Scripts/Runtime/WorkshopInteractable.cs
+@@ -2,7 +2,7 @@
+ 
+ namespace Diagnoz
+ {
+-    public enum WorkshopPoint { InspectCar, WheelSlot, TireChanger, Balancer }
++    public enum WorkshopPoint { InspectCar, WheelSlot, TireChanger, Balancer, CarOpenable }   // Mark II: CarOpenable добавлен в конец
+ 
+     // Точка взаимодействия (триггер-коллайдер). Что доступно, решают OrderFlow и BatteryOrderUI.
+     public sealed class WorkshopInteractable : MonoBehaviour
+--- a/Assets/StreamingAssets/CarDiagnosis/orders.json
++++ b/Assets/StreamingAssets/CarDiagnosis/orders.json
+@@ -24,6 +24,14 @@
+           "nodeId": "engine",
+           "label": "- масса"
+         }
++      ],
++      "parts": [
++        "Battery",
++        "Battery_TerminalPlus",
++        "Battery_TerminalMinus"
++      ],
++      "highlightParts": [
++        "Battery_Tray"
+       ]
+     },
+     {
+@@ -35,22 +43,38 @@
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
++      ],
++      "parts": [
++        "Alternator"
++      ],
++      "highlightParts": [
++        "Belt"
+       ]
+     },
+     {
+       "id": "engine",
+       "name": "Двигатель",
+-      "hint": "Здесь крепится провод массы от аккумулятора.",
++      "hint": "Провод массы от аккумулятора крепится к блоку двигателя.",
+       "links": [
+         {
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
+-      ]
++      ],
++      "parts": [
++        "Engine_Block"
++      ],
++      "highlightParts": []
+     },
+     {
+       "id": "brakes",
+-      "name": "Тормозной узел"
++      "name": "Тормозной узел",
++      "parts": [
++        "Brake_Booster",
++        "Master_Cylinder",
++        "Brake_Fluid_Reservoir"
++      ],
++      "highlightParts": []
+     }
+   ],
+   "checks": [
+@@ -162,7 +186,8 @@
+           "headline": "Налёт на клеммах",
+           "text": "Белый налёт на клеммах, минусовая клемма проворачивается рукой.",
+           "fixedHeadline": "Клеммы в порядке",
+-          "fixedText": "Клеммы чистые и затянуты, налёта нет."
++          "fixedText": "Клеммы чистые и затянуты, налёта нет.",
++          "part": "Battery_TerminalMinus"
+         }
+       ]
+     },
+@@ -204,17 +229,19 @@
+           "checkId": "inspect_contacts",
+           "nodeId": "engine",
+           "headline": "Окисленная масса",
+-          "text": "Провод массы на двигателе окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
++          "text": "Провод массы в месте крепления к блоку двигателя окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
+           "fixedHeadline": "Масса в порядке",
+-          "fixedText": "Провод массы зачищен и затянут, окислов нет."
++          "fixedText": "Провод массы на блоке двигателя зачищен и затянут, окислов нет.",
++          "part": "Engine_Block"
+         },
+         {
+           "checkId": "multimeter",
+           "nodeId": "engine",
+           "headline": "Показания скачут",
+-          "text": "При прокрутке стартера показания на корпусе двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
++          "text": "При прокрутке стартера показания на блоке двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
+           "fixedHeadline": "Стабильно",
+-          "fixedText": "Показания на корпусе двигателя стабильны."
++          "fixedText": "Показания на блоке двигателя стабильны.",
++          "part": "Engine_Block"
+         }
+       ]
+     }
+@@ -283,6 +310,13 @@
+       15,
+       25,
+       35
++    ],
++    "wheelNode": "Wheel_FL",
++    "tireNode": "Tire_FL",
++    "winterTireNode": "Tire_FL_Winter",
++    "removableNodes": [
++      "Tire_FL",
++      "Wheel_Rim_FL"
+     ]
+   },
+   "tutorial": {
+@@ -301,7 +335,7 @@
+       {
+         "trigger": "open_diagnostics",
+         "title": "Откройте диагностику",
+-        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши."
++        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши: капот откроется."
+       },
+       {
+         "trigger": "select_node",
+--- a/CatalogExamples/orders_base.json
++++ b/CatalogExamples/orders_base.json
+@@ -24,6 +24,14 @@
+           "nodeId": "engine",
+           "label": "- масса"
+         }
++      ],
++      "parts": [
++        "Battery",
++        "Battery_TerminalPlus",
++        "Battery_TerminalMinus"
++      ],
++      "highlightParts": [
++        "Battery_Tray"
+       ]
+     },
+     {
+@@ -35,22 +43,38 @@
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
++      ],
++      "parts": [
++        "Alternator"
++      ],
++      "highlightParts": [
++        "Belt"
+       ]
+     },
+     {
+       "id": "engine",
+       "name": "Двигатель",
+-      "hint": "Здесь крепится провод массы от аккумулятора.",
++      "hint": "Провод массы от аккумулятора крепится к блоку двигателя.",
+       "links": [
+         {
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
+-      ]
++      ],
++      "parts": [
++        "Engine_Block"
++      ],
++      "highlightParts": []
+     },
+     {
+       "id": "brakes",
+-      "name": "Тормозной узел"
++      "name": "Тормозной узел",
++      "parts": [
++        "Brake_Booster",
++        "Master_Cylinder",
++        "Brake_Fluid_Reservoir"
++      ],
++      "highlightParts": []
+     }
+   ],
+   "checks": [
+@@ -162,7 +186,8 @@
+           "headline": "Налёт на клеммах",
+           "text": "Белый налёт на клеммах, минусовая клемма проворачивается рукой.",
+           "fixedHeadline": "Клеммы в порядке",
+-          "fixedText": "Клеммы чистые и затянуты, налёта нет."
++          "fixedText": "Клеммы чистые и затянуты, налёта нет.",
++          "part": "Battery_TerminalMinus"
+         }
+       ]
+     },
+@@ -204,17 +229,19 @@
+           "checkId": "inspect_contacts",
+           "nodeId": "engine",
+           "headline": "Окисленная масса",
+-          "text": "Провод массы на двигателе окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
++          "text": "Провод массы в месте крепления к блоку двигателя окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
+           "fixedHeadline": "Масса в порядке",
+-          "fixedText": "Провод массы зачищен и затянут, окислов нет."
++          "fixedText": "Провод массы на блоке двигателя зачищен и затянут, окислов нет.",
++          "part": "Engine_Block"
+         },
+         {
+           "checkId": "multimeter",
+           "nodeId": "engine",
+           "headline": "Показания скачут",
+-          "text": "При прокрутке стартера показания на корпусе двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
++          "text": "При прокрутке стартера показания на блоке двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
+           "fixedHeadline": "Стабильно",
+-          "fixedText": "Показания на корпусе двигателя стабильны."
++          "fixedText": "Показания на блоке двигателя стабильны.",
++          "part": "Engine_Block"
+         }
+       ]
+     }
+@@ -283,6 +310,13 @@
+       15,
+       25,
+       35
++    ],
++    "wheelNode": "Wheel_FL",
++    "tireNode": "Tire_FL",
++    "winterTireNode": "Tire_FL_Winter",
++    "removableNodes": [
++      "Tire_FL",
++      "Wheel_Rim_FL"
+     ]
+   },
+   "tutorial": {
+@@ -301,7 +335,7 @@
+       {
+         "trigger": "open_diagnostics",
+         "title": "Откройте диагностику",
+-        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши."
++        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши: капот откроется."
+       },
+       {
+         "trigger": "select_node",
+--- a/CatalogExamples/orders_extended.json
++++ b/CatalogExamples/orders_extended.json
+@@ -24,6 +24,14 @@
+           "nodeId": "engine",
+           "label": "- масса"
+         }
++      ],
++      "parts": [
++        "Battery",
++        "Battery_TerminalPlus",
++        "Battery_TerminalMinus"
++      ],
++      "highlightParts": [
++        "Battery_Tray"
+       ]
+     },
+     {
+@@ -35,22 +43,38 @@
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
++      ],
++      "parts": [
++        "Alternator"
++      ],
++      "highlightParts": [
++        "Belt"
+       ]
+     },
+     {
+       "id": "engine",
+       "name": "Двигатель",
+-      "hint": "Здесь крепится провод массы от аккумулятора.",
++      "hint": "Провод массы от аккумулятора крепится к блоку двигателя.",
+       "links": [
+         {
+           "nodeId": "battery",
+           "label": "аккумулятор"
+         }
+-      ]
++      ],
++      "parts": [
++        "Engine_Block"
++      ],
++      "highlightParts": []
+     },
+     {
+       "id": "brakes",
+-      "name": "Тормозной узел"
++      "name": "Тормозной узел",
++      "parts": [
++        "Brake_Booster",
++        "Master_Cylinder",
++        "Brake_Fluid_Reservoir"
++      ],
++      "highlightParts": []
+     }
+   ],
+   "checks": [
+@@ -162,7 +186,8 @@
+           "headline": "Налёт на клеммах",
+           "text": "Белый налёт на клеммах, минусовая клемма проворачивается рукой.",
+           "fixedHeadline": "Клеммы в порядке",
+-          "fixedText": "Клеммы чистые и затянуты, налёта нет."
++          "fixedText": "Клеммы чистые и затянуты, налёта нет.",
++          "part": "Battery_TerminalMinus"
+         }
+       ]
+     },
+@@ -204,17 +229,19 @@
+           "checkId": "inspect_contacts",
+           "nodeId": "engine",
+           "headline": "Окисленная масса",
+-          "text": "Провод массы на двигателе окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
++          "text": "Провод массы в месте крепления к блоку двигателя окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
+           "fixedHeadline": "Масса в порядке",
+-          "fixedText": "Провод массы зачищен и затянут, окислов нет."
++          "fixedText": "Провод массы на блоке двигателя зачищен и затянут, окислов нет.",
++          "part": "Engine_Block"
+         },
+         {
+           "checkId": "multimeter",
+           "nodeId": "engine",
+           "headline": "Показания скачут",
+-          "text": "При прокрутке стартера показания на корпусе двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
++          "text": "При прокрутке стартера показания на блоке двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
+           "fixedHeadline": "Стабильно",
+-          "fixedText": "Показания на корпусе двигателя стабильны."
++          "fixedText": "Показания на блоке двигателя стабильны.",
++          "part": "Engine_Block"
+         }
+       ]
+     }
+@@ -292,6 +319,13 @@
+       15,
+       25,
+       35
++    ],
++    "wheelNode": "Wheel_FL",
++    "tireNode": "Tire_FL",
++    "winterTireNode": "Tire_FL_Winter",
++    "removableNodes": [
++      "Tire_FL",
++      "Wheel_Rim_FL"
+     ]
+   },
+   "tutorial": {
+@@ -310,7 +344,7 @@
+       {
+         "trigger": "open_diagnostics",
+         "title": "Откройте диагностику",
+-        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши."
++        "text": "Наведите курсор на подсвеченный капот и нажмите левую кнопку мыши: капот откроется."
+       },
+       {
+         "trigger": "select_node",
+--- a/CatalogExamples/orders_tire_first.json
++++ b/CatalogExamples/orders_tire_first.json
+@@ -13,19 +13,43 @@
+   "nodes": [
+     {
+       "id": "battery",
+-      "name": "Аккумулятор"
++      "name": "Аккумулятор",
++      "parts": [
++        "Battery",
++        "Battery_TerminalPlus",
++        "Battery_TerminalMinus"
++      ],
++      "highlightParts": [
++        "Battery_Tray"
++      ]
+     },
+     {
+       "id": "alternator",
+-      "name": "Генератор"
++      "name": "Генератор",
++      "parts": [
++        "Alternator"
++      ],
++      "highlightParts": [
++        "Belt"
++      ]
+     },
+     {
+       "id": "engine",
+-      "name": "Двигатель"
++      "name": "Двигатель",
++      "parts": [
++        "Engine_Block"
++      ],
++      "highlightParts": []
+     },
+     {
+       "id": "brakes",
+-      "name": "Тормозной узел"
++      "name": "Тормозной узел",
++      "parts": [
++        "Brake_Booster",
++        "Master_Cylinder",
++        "Brake_Fluid_Reservoir"
++      ],
++      "highlightParts": []
+     }
+   ],
+   "checks": [
+@@ -131,7 +155,8 @@
+           "headline": "Налёт на клеммах",
+           "text": "Белый налёт на клеммах, минусовая клемма проворачивается рукой.",
+           "fixedHeadline": "Клеммы в порядке",
+-          "fixedText": "Клеммы чистые и затянуты, налёта нет."
++          "fixedText": "Клеммы чистые и затянуты, налёта нет.",
++          "part": "Battery_TerminalMinus"
+         }
+       ]
+     },
+@@ -173,17 +198,19 @@
+           "checkId": "inspect_contacts",
+           "nodeId": "engine",
+           "headline": "Окисленная масса",
+-          "text": "Провод массы на двигателе окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
++          "text": "Провод массы в месте крепления к блоку двигателя окислен, наконечник ослаблен. Через такой контакт стартеру не хватает тока.",
+           "fixedHeadline": "Масса в порядке",
+-          "fixedText": "Провод массы зачищен и затянут, окислов нет."
++          "fixedText": "Провод массы на блоке двигателя зачищен и затянут, окислов нет.",
++          "part": "Engine_Block"
+         },
+         {
+           "checkId": "multimeter",
+           "nodeId": "engine",
+           "headline": "Показания скачут",
+-          "text": "При прокрутке стартера показания на корпусе двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
++          "text": "При прокрутке стартера показания на блоке двигателя нестабильны. Похоже на плохой контакт в цепи массы.",
+           "fixedHeadline": "Стабильно",
+-          "fixedText": "Показания на корпусе двигателя стабильны."
++          "fixedText": "Показания на блоке двигателя стабильны.",
++          "part": "Engine_Block"
+         }
+       ]
+     }
+@@ -252,6 +279,13 @@
+       15,
+       25,
+       35
++    ],
++    "wheelNode": "Wheel_FL",
++    "tireNode": "Tire_FL",
++    "winterTireNode": "Tire_FL_Winter",
++    "removableNodes": [
++      "Tire_FL",
++      "Wheel_Rim_FL"
+     ]
+   }
+ }
